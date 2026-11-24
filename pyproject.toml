@@ -8,11 +8,15 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "bm25s>=0.3.16",
     "fastapi>=0.165.0",
+    "kiwipiepy>=0.24.1",
     "openai>=3.55.0",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.3",
+    "sentence-transformers>=6.3.0",
     "uvicorn>=0.54.0",
 ]
 

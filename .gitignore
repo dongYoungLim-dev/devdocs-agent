@@ -33,3 +33,8 @@ models/
 .DS_Store
 .idea/
 .vscode/
+
+# 개인 작업 규칙과 Claude Code 개인 설정 (커밋하지 않는다)
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/hooks/

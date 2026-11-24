@@ -1,0 +1,10 @@
+# 적재 전 검사 규칙 예시. 실제 규칙은 PRIVATE_DIR/pii_patterns.yaml 에 둔다(회사 이름이 들어가므로 커밋하지 않는다)
+skip:                       # 걸리면 파일을 적재하지 않는다
+  rrn: '\b\d{6}-[1-4]\d{6}\b'
+mask:                       # 걸린 값만 [이름] 으로 가리고 적재한다
+  email: '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+  phone: '01[016789]-?\d{3,4}-?\d{4}'
+  host: '[A-Za-z0-9-]+\.local\b'
+mask_allow: '.*@(?:example\.(?:com|org)|test\.com|github\.com|anthropic\.com)|01[016789]-?(?:1234|0000)-?\d{4}|01[016789]-?(?P<d>\d)(?P=d){2,3}-?\d{4}'   # 예시 값과 git 주소는 가리지 않는다
+no_egress:                  # 걸리면 적재하되 외부 LLM 으로 보내지 않는다(egress=false)
+  company: '예시회사|example-corp'

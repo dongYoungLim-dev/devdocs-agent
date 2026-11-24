@@ -12,7 +12,7 @@ from openai import AsyncOpenAI, OpenAIError
 
 from devdocs_agent.db import repo
 from devdocs_agent.llm.metrics import Meter
-from devdocs_agent.llm.profiles import Target
+from devdocs_agent.llm.profiles import EmbedTarget, Target
 
 
 @dataclass
@@ -95,3 +95,21 @@ async def stream_chat(
             if stream is not None:
                 await stream.close()
             await repo.insert_request(meter.to_row())
+
+async def embed(t: EmbedTarget, texts: list[str], *, mode: str = "embed") -> list[list[float]]:
+    """임베딩 1회(여러 문장 묶음). 저장소 규칙대로 이 호출도 requests 에 1행을 남긴다(mode='embed')."""
+    client = _clients.setdefault((t.base_url, "ollama"), AsyncOpenAI(base_url=t.base_url, api_key="ollama", timeout=300, max_retries=0))
+
+    t0 = time.perf_counter()
+    row = {"id": uuid.uuid4(), "profile": t.profile, "model": t.model, "mode": mode, "step": 1, "status": "error"}
+    try:
+        res = await client.embeddings.create(model=t.model, input=texts)
+        row.update(status="ok", prompt_tokens=res.usage.prompt_tokens if res.usage else None)
+        return [d.embedding for d in res.data]
+    except OpenAIError as e:
+        row["error"] = f"{type(e).__name__}: {e}"[:4000]
+        raise
+    finally:
+        row["total_ms"] = round((time.perf_counter() - t0) * 1000)
+        with anyio.CancelScope(shield=True):
+            await repo.insert_request(row)

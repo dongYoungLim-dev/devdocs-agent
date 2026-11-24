@@ -1,14 +1,18 @@
 # 검색 대상 허용 목록 예시. 실제 목록은 PRIVATE_DIR/corpus.yaml 에 둔다
 # kind: ds | structure-note | harness | app
-# include/exclude: source 기준 상대 glob. exclude 가 include 보다 우선한다
+# egress: 외부 LLM 으로 보낼 수 있나(설계서 v0.3). allow | conditional(데이터 INSERT, 회사 패턴은 막음) | deny
+# include/exclude: source 기준 상대 glob. exclude 가 include 보다 우선한다. 빌드 산출물(**/build/**)은 반드시 뺀다
 sources:
   - name: example-app
     kind: app
+    egress: conditional
     source: ~/projects/example-app
-    include: ["README.md", "docs/*.md", "src/main/resources/mapper/**/*.xml", "db/migration/*.sql"]
-    exclude: ["target/**", ".env*", "uploads/**"]
+    include: ["README.md", "docs/*.md", ".claude/**", "**/mapper/**/*.xml",
+              "**/src/main/resources/db/migration/*.sql", "**/*Mapper.java"]
+    exclude: ["**/target/**", "**/build/**", ".env*", "uploads/**"]
   - name: example-notes
     kind: structure-note
+    egress: allow
     source: ~/notes/example-vault
     include: ["**/*.md"]
     exclude: [".obsidian/**"]

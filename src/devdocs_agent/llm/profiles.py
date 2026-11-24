@@ -49,3 +49,18 @@ def resolve(profile: str | None = None, model: str | None = None) -> Target:
     else:  # 자리표시 값(Ollama 는 키를 검사하지 않는다)
         key = llm["api_key"]
     return Target(name, model, llm["base_url"], key, models[model])
+
+
+@dataclass(frozen=True)
+class EmbedTarget:
+    profile: str
+    model: str
+    base_url: str
+
+
+def resolve_embed(profile: str | None = None) -> EmbedTarget:
+    """프로필의 embed 설정(설계서 2-4). 임베딩은 모든 프로필이 로컬 bge-m3 를 쓴다."""
+    profiles, _ = load()
+    name = profile or os.environ.get("PROFILE", "onprem")
+    emb = profiles[name]["embed"]
+    return EmbedTarget(name, emb["model"], emb["base_url"])
