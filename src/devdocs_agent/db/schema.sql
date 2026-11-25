@@ -94,3 +94,7 @@ create table if not exists tokens (
                                       doc_id bigint references documents(id) on delete cascade,
                                       primary key (name, theme)
 );
+
+
+-- M3: 외부 프로필이 외부 전송 불가 청크를 근거에서 뺀 개수(설계서 v0.3). RAG 가 아닌 호출은 null
+alter table requests add column if not exists egress_dropped int;

@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,6 +35,8 @@ class Hit:
     header: str
     score: float
     egress: bool  # M3 에서 외부 프로필이 이 값으로 거른다
+    text: str = ""  # 프롬프트에 넣을 본문(M3)
+    est_tokens: int = 0  # 토큰 예산 계산용 추정값(M3)
 
 
 class Searcher:
@@ -42,7 +45,9 @@ class Searcher:
     def __init__(self, conn: psycopg.Connection, embed_target: EmbedTarget):
         register_vector(conn)
         self.conn, self.embed_target = conn, embed_target
-        rows = conn.execute("select chunk_key, canonical_key, header, text, egress from chunks order by id").fetchall()
+        self.lock = threading.Lock()  # 동기 연결 하나를 여러 요청이 나눠 쓴다. 한 번에 한 쿼리만 보낸다
+        rows = conn.execute(
+            "select chunk_key, canonical_key, header, text, egress, est_tokens from chunks order by id").fetchall()
         self.meta = {r[0]: r for r in rows}
         canon = [r for r in rows if r[0] == r[1]]
         self.bm25_plain_all = bm25.BM25Index([r[0] for r in rows], [tokenize_plain(r[3]) for r in rows])
@@ -53,7 +58,8 @@ class Searcher:
         sql = ("select chunk_key from chunks where embedding is not null"
                + (" and chunk_key = canonical_key" if folded else "")
                + " order by embedding <=> %s limit %s")
-        return [r[0] for r in self.conn.execute(sql, (qvec, k)).fetchall()]
+        with self.lock:
+            return [r[0] for r in self.conn.execute(sql, (qvec, k)).fetchall()]
 
     async def search(self, query: str, mode: str, k: int = 10) -> list[Hit]:
         """async 인 이유: 질문 임베딩(client.embed)이 async 이고, M3 에서 FastAPI 안에서 부르기 때문이다.
@@ -66,7 +72,8 @@ class Searcher:
             folded = mode != "s4dup"
             # pgvector 어댑터는 numpy 배열을 vector 로 바꾼다. 파이썬 리스트는 double precision[] 이 되어 <=> 가 없다
             qvec = np.array((await client.embed(self.embed_target, [query], mode="embed_query"))[0])
-            dense_keys = self.dense(qvec, CANDIDATES if mode != "s2" else k, folded)
+            # DB 조회는 동기 연결이라 별도 스레드에서 한다. FastAPI 이벤트 루프가 그동안 다른 요청을 받는다
+            dense_keys = await asyncio.to_thread(self.dense, qvec, CANDIDATES if mode != "s2" else k, folded)
             if mode == "s2":
                 ranked = [(key, 1.0 / r) for r, key in enumerate(dense_keys, 1)]
             else:
@@ -76,4 +83,8 @@ class Searcher:
                 # 리랭커는 몇 초 걸리는 동기 계산이라 별도 스레드에서 돌린다(이벤트 루프를 막지 않게)
                 ranked = fused if mode == "s3" else await asyncio.to_thread(
                     rerank.rerank, query, [(key, self.meta[key][2] + "\n" + self.meta[key][3]) for key, _ in fused])
-        return [Hit(key, self.meta[key][1], self.meta[key][2], score, self.meta[key][4]) for key, score in ranked[:k]]
+        hits = []
+        for key, score in ranked[:k]:
+            _, canonical, header, text, egress, est = self.meta[key]
+            hits.append(Hit(key, canonical, header, score, egress, text, est or 0))
+        return hits

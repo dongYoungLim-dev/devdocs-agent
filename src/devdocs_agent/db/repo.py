@@ -9,7 +9,7 @@ log = logging.getLogger(__name__)
 
 REQUEST_COLUMNS = (
     "id", "profile", "model", "mode", "step", "prompt_tokens", "completion_tokens", "reasoning_tokens",
-    "ttft_ms", "ttft_content_ms", "total_ms", "tps", "cost_usd", "finish_reason", "status", "error",
+    "ttft_ms", "ttft_content_ms", "total_ms", "tps", "cost_usd", "finish_reason", "status", "error", "egress_dropped"
 )
 
 

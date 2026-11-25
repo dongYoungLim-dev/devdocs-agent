@@ -3,10 +3,11 @@
 # temperature: null 이면 요청에 아예 넣지 않는다(Claude 는 1 미만이면 400)
 # price_in/out: USD / 1M 토큰
 # reasoning_field: 스트림에서 생각 토큰이 오는 필드 이름. null = 생각 필드 없음 또는 미확인. 어느 쪽인지 행 끝 주석에 적는다
+# max_tokens: 생각 토큰을 포함한 출력 상한. 생각 모델은 2500 이면 답을 쓰기 전에 잘렸다(M3 사전 검증 6문항 중 3개). 없으면 넣지 않는다
 models:
-  qwen3.6:35b:       { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: reasoning }  # M0 확인
-  gemma4:26b:        { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: reasoning }  # M0 확인
-  gpt-oss:20b:       { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: reasoning }  # M0 확인
+  qwen3.6:35b:       { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: reasoning, max_tokens: 4096 }  # M0 확인
+  gemma4:26b:        { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: reasoning, max_tokens: 4096 }  # M0 확인
+  gpt-oss:20b:       { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: reasoning, max_tokens: 4096 }  # M0 확인
   qwen3:30b-a3b:     { ctx: 16384,  temperature: 0.2,  price_in: 0,    price_out: 0,     reasoning_field: null }   # 대체 후보(설치됨), reasoning_field 미확인
   claude-haiku-5-5:  { ctx: 100000, temperature: null, price_in: 0.10, price_out: 0.50,  reasoning_field: null }  # 미확인(M0 보류)
   claude-sonnet-5-5: { ctx: 200000, temperature: null, price_in: 2.00, price_out: 10.00, reasoning_field: null }  # judge 전용, 미확인

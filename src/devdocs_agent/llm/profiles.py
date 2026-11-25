@@ -17,8 +17,9 @@ class Target:
     profile: str
     model: str
     base_url: str
-    api_key: str = field(repr=False)  # print·로그에 키가 찍히지 않게 repr 에서 뺀다
-    spec: dict  # models.yaml 의 한 행. 모델별 차이는 여기서만 읽는다
+    api_key: str = field(repr=False)    # print·로그에 키가 찍히지 않게 repr 에서 뺀다
+    spec: dict                          # models.yaml 의 한 행. 모델별 차이는 여기서만 읽는다
+    allow_egress: bool = False          # 외부로 나가는 프로필이면 true. RAG 근거에서 egress=false 청크를 뺀다(M3)
 
 
 @cache
@@ -48,7 +49,7 @@ def resolve(profile: str | None = None, model: str | None = None) -> Target:
             raise LookupError(f"{name}: .env 의 {llm['api_key_env']} 가 비어 있다")
     else:  # 자리표시 값(Ollama 는 키를 검사하지 않는다)
         key = llm["api_key"]
-    return Target(name, model, llm["base_url"], key, models[model])
+    return Target(name, model, llm["base_url"], key, models[model], bool(profiles[name].get("allow_egress")))
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ from openai import APIConnectionError
 from devdocs_agent.api import chat
 from devdocs_agent.api.main import app
 from devdocs_agent.llm import client, profiles
-from tests.fakes import FakeLLM, normal
+from tests.fakes import FakeLLM, FakeSearcher, normal, two_hits
 
 KEY = "test-key"
 
@@ -22,6 +22,7 @@ def api(monkeypatch):
     monkeypatch.setenv("API_KEY", KEY)
     monkeypatch.setenv("PROFILE", "onprem")
     monkeypatch.setenv("SHOW_REASONING", "false")
+    app.dependency_overrides[chat.get_searcher] = lambda: FakeSearcher(two_hits())
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -50,7 +51,7 @@ def post(api: TestClient, **body) -> list[tuple[str, dict]]:
 def test_event_order(api):
     use(FakeLLM(normal()))
     events = post(api)
-    assert [e for e, _ in events] == ["meta", "token", "token", "usage", "done"]
+    assert [e for e, _ in events] == ["meta", "retrieval", "token", "token", "usage", "done"]
     rid = events[0][1]["request_id"]
     assert all(d["request_id"] == rid for _, d in events)
     assert "".join(d["delta"] for e, d in events if e == "token") == "안녕"
@@ -59,13 +60,13 @@ def test_event_order(api):
 def test_reasoning_shown_when_enabled(api, monkeypatch):
     monkeypatch.setenv("SHOW_REASONING", "true")
     use(FakeLLM(normal()))
-    assert [e for e, _ in post(api)] == ["meta", "reasoning", "token", "token", "usage", "done"]
+    assert [e for e, _ in post(api)] == ["meta", "retrieval", "reasoning", "token", "token", "usage", "done"]
 
 
 def test_upstream_error_becomes_error_event(api):
     use(FakeLLM([client.Token("안"), RuntimeError("boom")]))
     events = post(api)
-    assert [e for e, _ in events] == ["meta", "token", "error"]
+    assert [e for e, _ in events] == ["meta", "retrieval", "token", "error"]
     assert events[-1][1]["code"] == "internal_error"
 
 
@@ -74,7 +75,7 @@ def test_unreachable_upstream_is_labeled(api):
     down = APIConnectionError(request=httpx2.Request("POST", "http://localhost:11434/v1/chat/completions"))
     use(FakeLLM([down]))
     events = post(api)
-    assert [e for e, _ in events] == ["meta", "error"]
+    assert [e for e, _ in events] == ["meta", "retrieval", "error"]
     assert events[-1][1]["code"] == "upstream_unreachable"
 
 
@@ -106,3 +107,33 @@ def test_disconnect_cancels_upstream(monkeypatch):
         return fake.closed
 
     assert asyncio.run(scenario()) is True
+
+def test_rag_puts_numbered_chunks_in_prompt(api):
+    """onprem 은 외부 전송 불가 청크도 근거로 쓴다. 근거 번호와 retrieval 의 n 이 짝이다."""
+    fake = FakeLLM(normal())
+    use(fake)
+    events = post(api)
+    retrieval = events[1][1]
+    assert [h["n"] for h in retrieval["hits"]] == [1, 2]
+    assert retrieval["egress_dropped"] == 0
+    prompt = fake.messages[-1]["content"]
+    assert "[1] [open a.md > 1]" in prompt and "[2] [closed b.md > 1]" in prompt
+
+
+def test_external_profile_drops_non_egress_chunks(api, monkeypatch):
+    """외부 프로필(allow_egress=true)은 egress=false 청크를 프롬프트에 넣지 않는다(설계서 v0.3 외부 전송 규칙)."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    fake = FakeLLM(normal())
+    use(fake)
+    retrieval = post(api, profile="gemini")[1][1]
+    assert [h["chunk_key"] for h in retrieval["hits"]] == ["open:a.md#1"]
+    assert retrieval["egress_dropped"] == 1
+    assert "외부 전송 불가 본문" not in fake.messages[-1]["content"]
+
+
+def test_agent_mode_skips_retrieval(api):
+    """agent 모드는 M4 전까지 검색 없이 질문만 보낸다."""
+    fake = FakeLLM(normal())
+    use(fake)
+    assert [e for e, _ in post(api, mode="agent")] == ["meta", "token", "token", "usage", "done"]
+    assert fake.messages == [{"role": "user", "content": "안녕"}]

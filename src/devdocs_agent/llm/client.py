@@ -56,9 +56,10 @@ async def _pace(t: Target) -> None:
 
 
 async def stream_chat(
-        t: Target, messages: list[dict], *, request_id: uuid.UUID, mode: str = "rag"
+        t: Target, messages: list[dict], *, request_id: uuid.UUID, mode: str = "rag", egress_dropped: int | None = None
 ) -> AsyncIterator[Reasoning | Token | Done]:
-    """스트리밍 호출 1회. 생각 토큰과 답변 토큰을 나눠 내보내고, 마지막에 Done(usage) 을 낸다."""
+    """스트리밍 호출 1회. 생각 토큰과 답변 토큰을 나눠 내보내고, 마지막에 Done(usage) 을 낸다.
+   egress_dropped: RAG 근거에서 외부 전송 규칙으로 뺀 청크 수. requests 행에만 남긴다(M3)."""
     body = {"model": t.model, "messages": messages, "stream": True, "stream_options": {"include_usage": True}}
     for k in ("temperature", "max_tokens"):  # null 이면 요청에 넣지 않는다
         if t.spec.get(k) is not None:
@@ -66,6 +67,7 @@ async def stream_chat(
     field = t.spec.get("reasoning_field")
     await _pace(t)  # 요청 간격 대기는 시계를 켜기 전에 한다. 기다린 시간이 TTFT 에 섞이지 않게
     meter = Meter(request_id, t.profile, t.model, t.spec, mode)
+    meter.row["egress_dropped"] = egress_dropped
     stream = None
     try:
         stream = await _client(t).chat.completions.create(**body)
