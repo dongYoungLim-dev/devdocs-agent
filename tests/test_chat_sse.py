@@ -12,7 +12,7 @@ from openai import APIConnectionError
 from devdocs_agent.api import chat
 from devdocs_agent.api.main import app
 from devdocs_agent.llm import client, profiles
-from tests.fakes import FakeLLM, FakeSearcher, normal, two_hits
+from tests.fakes import FakeLLM, FakeSearcher, FakeStore, FakeToolBox, normal, two_hits
 
 KEY = "test-key"
 
@@ -23,6 +23,8 @@ def api(monkeypatch):
     monkeypatch.setenv("PROFILE", "onprem")
     monkeypatch.setenv("SHOW_REASONING", "false")
     app.dependency_overrides[chat.get_searcher] = lambda: FakeSearcher(two_hits())
+    app.dependency_overrides[chat.get_store] = FakeStore
+    app.dependency_overrides[chat.get_toolbox] = FakeToolBox
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -132,8 +134,8 @@ def test_external_profile_drops_non_egress_chunks(api, monkeypatch):
 
 
 def test_agent_mode_skips_retrieval(api):
-    """agent 모드는 M4 전까지 검색 없이 질문만 보낸다."""
+    """agent 모드는 미리 검색하지 않는다. 근거는 모델이 도구로 찾는다(M4)."""
     fake = FakeLLM(normal())
     use(fake)
     assert [e for e, _ in post(api, mode="agent")] == ["meta", "token", "token", "usage", "done"]
-    assert fake.messages == [{"role": "user", "content": "안녕"}]
+    assert [m["role"] for m in fake.messages] == ["system", "user"]

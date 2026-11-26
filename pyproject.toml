@@ -11,6 +11,7 @@ dependencies = [
     "bm25s>=0.3.16",
     "fastapi>=0.165.0",
     "kiwipiepy>=0.24.1",
+    "mcp>=2.3",
     "openai>=3.55.0",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",

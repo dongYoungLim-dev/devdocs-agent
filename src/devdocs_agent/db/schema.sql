@@ -98,3 +98,42 @@ create table if not exists tokens (
 
 -- M3: 외부 프로필이 외부 전송 불가 청크를 근거에서 뺀 개수(설계서 v0.3). RAG 가 아닌 호출은 null
 alter table requests add column if not exists egress_dropped int;
+
+
+
+-- M4: 에이전트 실행, 승인, 이슈 보관함(설계서 2-6, 2-8). 실행 상태를 DB 에 두어 승인 뒤 다른 요청에서 이어 간다
+create table if not exists agent_runs (
+                                          id         uuid primary key,          -- SSE 의 request_id 와 같은 값
+                                          profile    text not null,
+                                          model      text not null,
+                                          state      text not null check (state in ('running', 'waiting', 'done', 'error')),
+                                          step       int not null default 0,    -- 지금까지 부른 LLM 호출 수
+                                          messages   jsonb not null,            -- 모델에 보낸 대화 전체(도구 결과 포함)
+                                          pending    jsonb not null default '[]', -- 승인을 기다리느라 아직 실행하지 않은 도구 호출
+                                          updated_at timestamptz default now()
+);
+
+create table if not exists approvals (
+                                         id         uuid primary key,
+                                         run_id     uuid not null references agent_runs(id) on delete cascade,
+                                         tool       text not null,
+                                         args       jsonb not null,            -- 모델이 고른 인자. 서버는 같은 인자일 때만 토큰을 받는다
+                                         status     text not null check (status in ('pending', 'approved', 'rejected', 'executed')),
+                                         token      text unique,               -- 승인할 때 만드는 1회용 값. 서버가 쓰면 executed 로 바뀐다
+                                         note       text,
+                                         created_at timestamptz default now(),
+                                         decided_at timestamptz
+);
+
+create table if not exists issue_outbox (
+                                            id          serial primary key,
+                                            repo        text not null,
+                                            title       text not null,
+                                            body        text not null,
+                                            approval_id uuid references approvals(id),
+                                            created_at  timestamptz default now(),
+                                            github_url  text                     -- dry-run 이면 null
+);
+
+-- M4: 에이전트 실행 하나가 LLM 을 여러 번 부른다. 어느 실행의 몇 번째 호출인지 남긴다(step 칸은 M1 부터 있다)
+alter table requests add column if not exists run_id uuid;

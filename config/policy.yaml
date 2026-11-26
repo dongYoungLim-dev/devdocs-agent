@@ -1,0 +1,6 @@
+# 위험 도구 정책(설계서 2-6, 2-9). 호스트와 MCP 서버가 둘 다 이 파일을 읽는다
+require_approval:            # 도구 주석(destructiveHint)과 별개로 승인을 받을 도구. 두 겹 중 하나가 빠져도 막힌다
+  - create_github_issue
+github:
+  allowed_repos:             # 이 목록 밖 저장소에는 이슈를 만들지 않는다
+    - dongYoungLim-dev/devdocs-agent

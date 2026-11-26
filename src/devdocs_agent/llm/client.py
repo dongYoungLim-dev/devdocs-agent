@@ -26,6 +26,14 @@ class Token:
 
 
 @dataclass
+class ToolCall:
+    """모델이 고른 도구 호출 1건(M4). arguments 는 JSON 문자열 그대로다. 파싱은 에이전트 루프가 한다."""
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass
 class Done:
     usage: dict  # Meter.summary(). SSE usage 이벤트에 그대로 쓴다
 
@@ -56,18 +64,23 @@ async def _pace(t: Target) -> None:
 
 
 async def stream_chat(
-        t: Target, messages: list[dict], *, request_id: uuid.UUID, mode: str = "rag", egress_dropped: int | None = None
-) -> AsyncIterator[Reasoning | Token | Done]:
-    """스트리밍 호출 1회. 생각 토큰과 답변 토큰을 나눠 내보내고, 마지막에 Done(usage) 을 낸다.
-   egress_dropped: RAG 근거에서 외부 전송 규칙으로 뺀 청크 수. requests 행에만 남긴다(M3)."""
+        t: Target, messages: list[dict], *, request_id: uuid.UUID, mode: str = "rag", egress_dropped: int | None = None,
+        tools: list[dict] | None = None, step: int = 1, run_id: uuid.UUID | None = None,
+) -> AsyncIterator[Reasoning | Token | ToolCall | Done]:
+    """스트리밍 호출 1회. 생각 토큰과 답변 토큰을 나눠 내보내고, 도구 호출이 있으면 ToolCall 을, 마지막에 Done(usage) 을 낸다.
+   egress_dropped: RAG 근거에서 외부 전송 규칙으로 뺀 청크 수. requests 행에만 남긴다(M3).
+   tools, step, run_id: 에이전트 루프용(M4). 실행 하나의 몇 번째 호출인지 requests 행에 남긴다."""
     body = {"model": t.model, "messages": messages, "stream": True, "stream_options": {"include_usage": True}}
+    if tools:
+        body["tools"] = tools
     for k in ("temperature", "max_tokens"):  # null 이면 요청에 넣지 않는다
         if t.spec.get(k) is not None:
             body[k] = t.spec[k]
     field = t.spec.get("reasoning_field")
     await _pace(t)  # 요청 간격 대기는 시계를 켜기 전에 한다. 기다린 시간이 TTFT 에 섞이지 않게
     meter = Meter(request_id, t.profile, t.model, t.spec, mode)
-    meter.row["egress_dropped"] = egress_dropped
+    meter.row.update(egress_dropped=egress_dropped, step=step, run_id=run_id)
+    calls: dict[int, dict] = {}  # 도구 호출은 조각으로 온다. index 별로 이어 붙인다(설계서 12-4)
     stream = None
     try:
         stream = await _client(t).chat.completions.create(**body)
@@ -86,6 +99,16 @@ async def stream_chat(
             if choice.delta.content:
                 meter.mark_content()
                 yield Token(choice.delta.content)
+            for tc in choice.delta.tool_calls or []:
+                meter.mark_content()  # 도구 호출도 답의 일부로 본다. 첫 답 토큰 시각(ttft_content_ms)이 비지 않게
+                part = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+                part["id"] = tc.id or part["id"]
+                if tc.function:
+                    part["name"] += tc.function.name or ""
+                    part["arguments"] += tc.function.arguments or ""
+        for i in sorted(calls):
+            c = calls[i]
+            yield ToolCall(c["id"] or f"call_{i}", c["name"], c["arguments"])
         meter.status = "ok"
         yield Done(meter.summary())
     except OpenAIError as e:

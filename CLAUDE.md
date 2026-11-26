@@ -10,7 +10,7 @@
 ## 코드
 - 모델 이름으로 분기하지 않는다. 모델별 차이는 `config/models.yaml` 에만 둔다.
 - LLM 호출은 `llm/client.py` 한 곳에서만 한다. 모든 호출은 `requests` 테이블에 1행을 남긴다.
-- 위험 도구 승인 판단은 호스트(`src/devdocs_agent/agent`)와 MCP 서버 양쪽에 있다. 한쪽만 고치지 않는다.
+- 위험 도구 승인 판단은 호스트(`src/devdocs_agent/agent/approvals.py`)와 MCP 서버(`src/devdocs_agent/mcp_server/server.py`의 토큰 확인) 양쪽에 있다. 한쪽만 고치지 않는다.
 
 ## 평가·측정
 - 평가셋은 버전 파일이다. 기존 파일을 고치지 말고 새 버전 파일을 만든다.
