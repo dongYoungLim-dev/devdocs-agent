@@ -4,6 +4,7 @@ from devdocs_agent.ingest.components import parse_component
 from devdocs_agent.ingest.tokens import flatten, theme_of
 from devdocs_agent.rag.bm25 import BM25Index
 from devdocs_agent.rag.fuse import rrf
+from devdocs_agent.rag.search import keep_sources
 from devdocs_agent.rag.tokenize import split_ident, tokenize, tokenize_plain
 
 
@@ -32,6 +33,15 @@ def test_rrf_uses_ranks_only():
     assert abs(fused["b"] - (1 / 62 + 1 / 61)) < 1e-12  # b: 1번 목록 2위, 2번 목록 1위
     assert max(fused, key=fused.get) == "b"
     assert set(fused) == {"a", "b", "c", "d"}
+
+
+def test_keep_sources_filters_then_cuts():
+    """출처로 좁힐 때는 먼저 거르고 그 안에서 k 개를 자른다. 먼저 자르면 좁힌 출처의 청크가 k 개보다 적게 남는다."""
+    ranked = [("a:1", 0.9), ("b:1", 0.8), ("a:2", 0.7), ("b:2", 0.6), ("a:3", 0.5)]
+    source_of = {key: key.split(":")[0] for key, _ in ranked}
+    assert keep_sources(ranked, source_of, ["b"], 2) == [("b:1", 0.8), ("b:2", 0.6)]
+    assert keep_sources(ranked, source_of, None, 2) == ranked[:2]
+    assert keep_sources(ranked, source_of, [], 2) == ranked[:2]  # 빈 목록은 "좁히지 않음"이다
 
 
 COMPONENT = '''import type { ReactNode } from 'react'

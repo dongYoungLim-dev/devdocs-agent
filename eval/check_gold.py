@@ -38,6 +38,7 @@ def main() -> int:
             print(json.dumps([s["chunk_key"] for s in r["statements"]], ensure_ascii=False))
             return 0
         canon = dict(conn.execute("select chunk_key, canonical_key from chunks").fetchall())
+        names = {r[0] for r in conn.execute("select name from sources").fetchall()}
     items = load_set(Path(args.set))
     problems, notes = [], []
     for q in items:
@@ -46,6 +47,9 @@ def main() -> int:
                 problems.append(f"{q['id']}: 없는 키 {key}")
             elif canon[key] != key:
                 problems.append(f"{q['id']}: 사본 청크 키 {key} → 대표 {canon[key]} 로 적는다")
+        for name in q.get("scope", []):  # v2 부터 있는 칸. 적재된 출처 이름이어야 한다
+            if name not in names:
+                problems.append(f"{q['id']}: scope 에 없는 출처 {name}")
         if q.get("answerable", True) and not q["gold"]:
             problems.append(f"{q['id']}: 답이 있는 문항인데 gold 가 비어 있다")
         if q["group"] == "sql" and not q.get("table"):  # 실패로 치지 않는다. run_retrieval 이 find_table 비교에서 뺀다
@@ -53,7 +57,8 @@ def main() -> int:
     groups = {}
     for q in items:
         groups[q["group"]] = groups.get(q["group"], 0) + 1
-    print(f"문항 {len(items)}개 {groups}, 사본 구분 태그 {sum('copy' in q.get('tags', []) for q in items)}개")
+    print(f"문항 {len(items)}개 {groups}, 사본 구분 태그 {sum('copy' in q.get('tags', []) for q in items)}개, "
+          f"scope 를 적은 문항 {sum(bool(q.get('scope')) for q in items)}개")
     for p in problems:
         print("  -", p)
     for n in notes:

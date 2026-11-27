@@ -139,3 +139,20 @@ def test_agent_mode_skips_retrieval(api):
     use(fake)
     assert [e for e, _ in post(api, mode="agent")] == ["meta", "token", "token", "usage", "done"]
     assert [m["role"] for m in fake.messages] == ["system", "user"]
+
+
+def test_rag_passes_sources_to_searcher(api):
+    """요청의 sources 가 검색기까지 간다. 안 주면 None(모든 출처)이고, retrieval 이벤트에 어느 범위에서 찾았는지 남는다."""
+    searcher = FakeSearcher(two_hits())
+    app.dependency_overrides[chat.get_searcher] = lambda: searcher
+    use(FakeLLM(normal()))
+    assert post(api, sources=["open"])[1][1]["sources"] == ["open"]
+    assert post(api)[1][1]["sources"] is None
+    assert searcher.seen == [["open"], None]
+
+
+def test_unknown_source_is_400(api):
+    """없는 출처 이름이면 스트림을 열기 전에 400 으로 알린다. 0건으로 답하면 "근거가 없다"로 읽힌다."""
+    use(FakeLLM(normal()))
+    r = api.post("/v1/chat", json={"message": "안녕", "sources": ["nope"]}, headers={"X-API-Key": KEY})
+    assert r.status_code == 400 and "nope" in r.json()["detail"]

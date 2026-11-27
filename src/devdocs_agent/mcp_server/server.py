@@ -27,6 +27,10 @@ INSTRUCTIONS = """개발 문서(디자인 시스템, 하네스, 앱 SQL) 검색�
 - 본문 계층(search_docs, read_doc): 순위 검색이다. 0건이어도 없다는 뜻이 아니다. 이름을 모를 때 쓴다.
 - create_github_issue 는 외부에 남는 작업이라 사람 승인이 있어야 실행된다."""
 READ = types.ToolAnnotations(readOnlyHint=True)
+# search_docs 설명. 출처 이름은 서버를 띄울 때 DB 에서 읽어 채운다(코퍼스가 바뀌어도 설명을 손으로 고치지 않는다)
+SEARCH_DOCS = """문서 본문을 뜻으로 찾는다(벡터 검색). 결과마다 청크 키, 제목 줄, 본문을 준다. 순위 검색이라 0건이어도 없다는 뜻이 아니다.
+sources 에 출처 이름을 주면 그 출처 안에서만 찾는다. 질문이 어느 프로젝트나 문서 묶음을 가리키면 넣는다. 모르면 비운다.
+출처 이름: {names}"""
 TABLE_ROWS = 15  # find_table 결과가 길면 앞 15행과 총 건수만 돌려준다. 15행 결과가 약 3,300자로 호스트 상한(4,000자) 안에 든다(11-26 잼)
 ROW_KEYS = ("project", "namespace", "statement_id", "kind", "access")  # 행마다 넣는 칸. 경로와 원문은 get_statement 로 본다
 
@@ -43,16 +47,22 @@ def build(conn: psycopg.Connection, external: bool = False) -> MCPServer:
     """external=True 면 외부 전송 불가(egress=false) 문서의 내용을 어떤 도구로도 돌려주지 않는다(설계서 v0.3)."""
     srv = MCPServer("devdocs-tools", instructions=INSTRUCTIONS)
     egress_sql = " and d.egress" if external else ""
+    # 모델이 고를 수 있는 출처 이름. 외부 모드에서는 돌려줄 문서가 하나도 없는 출처(전송 불가)를 이름부터 뺀다
+    names = [r[0] for r in conn.execute("select s.name from sources s where exists (select 1 from documents d "
+                                        f"where d.source_id = s.id{egress_sql}) order by s.id").fetchall()] if conn else []
 
-    @srv.tool(annotations=READ)
-    async def search_docs(query: str, k: int = 5) -> dict:
-        """문서 본문을 뜻으로 찾는다(벡터 검색). 결과마다 청크 키, 제목 줄, 본문을 준다. 순위 검색이라 0건이어도 없다는 뜻이 아니다."""
+    @srv.tool(annotations=READ, description=SEARCH_DOCS.format(names=", ".join(names) or "(없음)"))
+    async def search_docs(query: str, k: int = 5, sources: list[str] | None = None) -> dict:
+        if unknown := sorted(set(sources or []) - set(names)):  # 임베딩을 부르기 전에 본다. 없는 이름으로 0건을 주면 "없다"로 읽힌다
+            return {"query": query, "hits": [], "note": f"없는 출처 이름: {', '.join(unknown)}. 쓸 수 있는 이름: {', '.join(names)}"}
         qvec = np.array((await client.embed(resolve_embed(), [query], mode="embed_query"))[0])
+        source_sql, args = (" and s.name = any(%s)", (sources, qvec, min(k, 10))) if sources else ("", (qvec, min(k, 10)))
         rows = conn.execute(
             "select c.chunk_key, c.header, c.text from chunks c join documents d on d.id = c.doc_id "
-            f"where c.embedding is not null and c.chunk_key = c.canonical_key{egress_sql} "
-            "order by c.embedding <=> %s limit %s", (qvec, min(k, 10))).fetchall()
-        return {"query": query, "hits": [{"chunk_key": r[0], "header": r[1], "text": r[2]} for r in rows]}
+            "join sources s on s.id = d.source_id "
+            f"where c.embedding is not null and c.chunk_key = c.canonical_key{egress_sql}{source_sql} "
+            "order by c.embedding <=> %s limit %s", args).fetchall()
+        return {"query": query, "sources": sources or "all", "hits": [{"chunk_key": r[0], "header": r[1], "text": r[2]} for r in rows]}
 
     @srv.tool(annotations=READ)
     def read_doc(source: str, path: str, section: str | None = None) -> dict:

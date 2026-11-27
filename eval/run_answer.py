@@ -33,8 +33,8 @@ from run_retrieval import provenance
 ROOT = Path(__file__).resolve().parent.parent
 
 
-async def answer_one(searcher, target, q: dict) -> dict:
-    hits, dropped = await context.retrieve(searcher, q["question"], target)
+async def answer_one(searcher, target, q: dict, scoped: bool = False) -> dict:
+    hits, dropped = await context.retrieve(searcher, q["question"], target, q.get("scope") if scoped else None)
     text, usage = "", {}
     async for ev in client.stream_chat(target, prompts.build_messages(q["question"], hits),
                                        request_id=uuid.uuid4(), mode="eval_answer", egress_dropped=dropped):
@@ -47,7 +47,7 @@ async def answer_one(searcher, target, q: dict) -> dict:
             "cited": cited, "egress_dropped": dropped, "usage": usage}
 
 
-async def run(conn, items: list[dict], target, judge_target) -> list[dict]:
+async def run(conn, items: list[dict], target, judge_target, scoped: bool = False) -> list[dict]:
     searcher = Searcher(conn, profiles.resolve_embed(target.profile))
     rows = []
     for q in items:
@@ -57,7 +57,7 @@ async def run(conn, items: list[dict], target, judge_target) -> list[dict]:
         if target.allow_egress and any(not searcher.meta[k][4] for k in gold):
             rows.append(row | {"skipped": "egress"})
             continue
-        row |= await answer_one(searcher, target, q)
+        row |= await answer_one(searcher, target, q, scoped)
         row["gold_in_context"] = sum(k in gold for k in row["context"])
         row["cited_gold"] = sum(k in gold for k in row["cited"])
         rows.append(row)
@@ -119,6 +119,7 @@ def main() -> int:
     ap.add_argument("--set", default=str(private / "sets/answer.v1.jsonl"))
     ap.add_argument("--retrieval-set", default=str(private / "sets/retrieval.v1.jsonl"))
     ap.add_argument("--ids", help="쉼표로 나눈 문항 id. 없으면 answer 셋 전체")
+    ap.add_argument("--scoped", action="store_true", help="문항의 scope(출처 목록) 안에서만 검색한다. scope 칸이 있는 검색 평가셋(v2)과 같이 쓴다")
     args = ap.parse_args()
     if args.model == args.judge:
         sys.exit("답변 모델과 채점 모델이 같다. 자기 답을 자기가 채점하면 점수가 부풀 수 있다(설계서 10장 위험 12)")
@@ -136,10 +137,10 @@ def main() -> int:
         wanted = args.ids.split(",")
         items = [q for q in items if q["id"] in wanted]
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        rows = asyncio.run(run(conn, items, target, judge_target))
+        rows = asyncio.run(run(conn, items, target, judge_target, args.scoped))
         meta = {"at": datetime.now().isoformat(timespec="seconds"), "set": Path(args.set).name,
                 "model": target.model, "profile": target.profile, "judge": judge_target.model,
-                "search": context.SEARCH_MODE, "k": context.K, "max_tokens": target.spec.get("max_tokens"),
+                "search": context.SEARCH_MODE, "scoped": args.scoped, "k": context.K, "max_tokens": target.spec.get("max_tokens"),
                 "prompt_sha": hashlib.sha256(prompts.SYSTEM.encode()).hexdigest()[:12], **provenance(conn)}
     out = private / "results" / f"answer-{datetime.now():%Y%m%d-%H%M}.jsonl"
     with out.open("w", encoding="utf-8") as f:

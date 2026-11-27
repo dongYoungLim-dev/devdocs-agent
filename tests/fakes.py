@@ -7,7 +7,7 @@ import uuid
 import mcp_types as types
 
 from devdocs_agent.llm import client
-from devdocs_agent.rag.search import Hit
+from devdocs_agent.rag.search import Hit, UnknownSource
 
 USAGE = {"prompt_tokens": 10, "completion_tokens": 3, "reasoning_tokens": 1, "ttft_ms": 1, "ttft_content_ms": 2,
          "total_ms": 3, "tps": 1.0, "cost_usd": 0.0, "finish_reason": "stop"}
@@ -36,10 +36,15 @@ def normal() -> list:
 
 
 class FakeSearcher:
-    def __init__(self, hits: list[Hit]):
-        self.hits = hits
+    """known 에 없는 출처 이름을 받으면 진짜 검색기처럼 UnknownSource 를 던진다. 받은 sources 는 seen 에 남긴다."""
 
-    async def search(self, query, mode, k=10):
+    def __init__(self, hits: list[Hit], known: tuple[str, ...] = ("open", "closed")):
+        self.hits, self.known, self.seen = hits, known, []
+
+    async def search(self, query, mode, k=10, sources=None):
+        self.seen.append(sources)
+        if unknown := set(sources or []) - set(self.known):
+            raise UnknownSource(f"없는 출처: {', '.join(sorted(unknown))}")
         return self.hits[:k]
 
 

@@ -27,6 +27,7 @@ from check_gold import load_set
 
 ROOT = Path(__file__).resolve().parent.parent
 K = 10
+SCOPED = "+scope"  # 설정 이름 뒤에 붙으면 문항의 scope(출처 목록) 안에서만 찾은 결과다
 
 
 async def run(conn, items: list[dict], modes: list[str]) -> list[dict]:
@@ -35,7 +36,9 @@ async def run(conn, items: list[dict], modes: list[str]) -> list[dict]:
     for q in items:
         for mode in modes:
             t0 = time.perf_counter()
-            hits = await searcher.search(q["question"], mode, K)
+            # scope 가 빈 문항은 범위를 모르는 질문이다. "+scope" 설정에서도 모든 출처에서 찾는다
+            sources = q.get("scope") if mode.endswith(SCOPED) else None
+            hits = await searcher.search(q["question"], mode.removesuffix(SCOPED), K, sources)
             ms = round((time.perf_counter() - t0) * 1000)
             ranked, gold = [h.canonical_key for h in hits], set(q["gold"])
             row = {"id": q["id"], "group": q["group"], "tags": q.get("tags", []), "mode": mode, "ms": ms,
@@ -108,9 +111,14 @@ def main() -> int:
     ap.add_argument("--set", default=str(private / "sets/retrieval.v1.jsonl"))
     ap.add_argument("--all", action="store_true", help="S0~S4-dup 모두")
     ap.add_argument("--modes", default="s1,s3")
+    ap.add_argument("--scoped", action="store_true", help="설정마다 문항의 scope 로 좁힌 행(설정+scope)을 함께 잰다")
     args = ap.parse_args()
     modes = list(MODES) if args.all else args.modes.split(",")
+    if args.scoped:
+        modes = [m for mode in modes for m in (mode, mode + SCOPED)]
     items = load_set(Path(args.set))
+    if args.scoped and not any(q.get("scope") for q in items):
+        sys.exit(f"{Path(args.set).name}: scope 를 적은 문항이 없다. --scoped 는 scope 칸이 있는 평가셋(v2)에 쓴다")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         rows = asyncio.run(run(conn, items, modes))
         meta = {"at": datetime.now().isoformat(timespec="seconds"), "set": Path(args.set).name, "modes": modes,
@@ -120,7 +128,9 @@ def main() -> int:
         f.write(json.dumps({"meta": meta}, ensure_ascii=False) + "\n")
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    print(table(rows, modes), group_table(rows, modes), sql_table(rows), f"원본: {out}", sep="\n\n")
+    # SQL 묶음 표는 s4 행과 find_table 행을 나란히 놓는다. s4 를 재지 않았으면 빈 칸을 "틀림"으로 찍던 것을 막는다
+    parts = [table(rows, modes), group_table(rows, modes)] + ([sql_table(rows)] if "s4" in modes else [])
+    print(*parts, f"원본: {out}", sep="\n\n")
     return 0
 
 

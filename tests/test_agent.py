@@ -171,3 +171,21 @@ def test_server_rejects_without_valid_token(monkeypatch):
     assert "approval_token" not in props
     assert no_token[0] is False and "승인 토큰이 없다" in no_token[1]
     assert guessed[0] is False and "맞지 않거나" in guessed[1]
+
+
+def test_search_docs_rejects_unknown_source_before_embedding(monkeypatch):
+    """search_docs 는 없는 출처 이름을 받으면 임베딩을 부르지 않고 쓸 수 있는 이름을 note 로 알린다. sources 칸은 모델에게 보인다."""
+    async def no_embed(*a, **k):
+        raise AssertionError("임베딩을 불렀다")
+    monkeypatch.setattr(server.client, "embed", no_embed)
+
+    async def scenario():
+        async with Client(server.build(conn=None)) as c:
+            box = ToolBox(c)
+            await box.load()
+            spec = next(s for s in box.specs if s["function"]["name"] == "search_docs")
+            return spec["function"], await box.call("search_docs", {"query": "q", "sources": ["nope"]})
+
+    spec, (ok, text) = asyncio.run(scenario())
+    assert "sources" in spec["parameters"]["properties"] and "출처 이름" in spec["description"]
+    assert ok is True and "없는 출처 이름: nope" in text and '"hits": []' in text

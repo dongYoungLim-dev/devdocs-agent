@@ -25,6 +25,7 @@ class ChatIn(BaseModel):
     mode: Literal["rag", "agent"] = "rag"
     profile: str | None = None
     model: str | None = None
+    sources: list[str] | None = None  # 검색할 출처 이름. 없으면 모든 출처(mode=rag 만 쓴다)
 
 
 def get_stream_chat():
@@ -70,12 +71,14 @@ async def chat(
     if body.mode == "rag":
         # 검색은 스트림을 열기 전에 한다(약 0.1초). 질문 임베딩이 실패하면 SSE 가 아니라 502 로 알린다
         try:
-            hits, dropped = await context.retrieve(searcher, body.message, target)
+            hits, dropped = await context.retrieve(searcher, body.message, target, body.sources)
+        except ValueError as e:  # 없는 출처 이름(rag.search.UnknownSource). 메시지에 쓸 수 있는 이름이 들어 있다
+            raise HTTPException(400, str(e)) from e
         except OpenAIError as e:
             raise HTTPException(502, f"질문 임베딩 실패: {type(e).__name__}") from e
         messages = prompts.build_messages(body.message, hits)
         retrieval = {"hits": [{"n": n, "chunk_key": h.chunk_key, "score": round(h.score, 4)} for n, h in enumerate(hits, 1)],
-                     "egress_dropped": dropped}
+                     "egress_dropped": dropped, "sources": body.sources or None}
     upstream = stream_chat(target, messages, request_id=rid, mode=body.mode, egress_dropped=dropped)
     return sse_response(upstream, target, rid, retrieval)
 
